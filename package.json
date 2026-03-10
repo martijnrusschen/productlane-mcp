@@ -1,0 +1,23 @@
+{
+  "name": "productlane-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for the ProductLane API — threads, contacts, and changelogs",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "productlane-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "^25.4.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

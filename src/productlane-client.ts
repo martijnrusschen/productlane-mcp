@@ -48,19 +48,48 @@ export class ProductLaneClient {
   }
 
   async getThread(threadId: string) {
-    // NOTE: ?includeConversation=true returns 500 on threads with API-sent
-    // replies (reported 2026-03-04). We omit it to avoid failures.
-    return this.request<Thread>(`/threads/${threadId}`);
+    // Try with conversation included; fall back if the API still 500s
+    // (known bug with API-sent replies, reported 2026-03-04).
+    try {
+      return await this.request<Thread>(
+        `/threads/${threadId}?includeConversation=true`
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("500")) {
+        return this.request<Thread>(`/threads/${threadId}`);
+      }
+      throw err;
+    }
+  }
+
+  async listThreadMessages(threadId: string) {
+    return this.request<ThreadMessage[]>(`/threads/${threadId}/messages`);
   }
 
   async replyToThread(threadId: string, content: string) {
+    // Convert plain-text newlines to <br> if the content isn't already HTML
+    const isHtml = /<[a-z][\s\S]*>/i.test(content);
+    const htmlContent = isHtml ? content : content.replace(/\n/g, "<br>");
     return this.request<{ messageId: string; threadId: string }>(
       `/threads/${threadId}/messages`,
-      { method: "POST", body: { content } }
+      { method: "POST", body: { content: htmlContent } }
     );
   }
 
-  async updateThread(threadId: string, updates: { state?: string }) {
+  async updateThread(
+    threadId: string,
+    updates: {
+      state?: string;
+      title?: string;
+      text?: string;
+      painLevel?: string;
+      assigneeId?: string | null;
+      projectId?: string;
+      contactId?: string;
+      companyId?: string;
+      tagIds?: string[];
+    }
+  ) {
     return this.request<Thread>(`/threads/${threadId}`, {
       method: "PATCH",
       body: updates,
@@ -112,9 +141,111 @@ export class ProductLaneClient {
       method: "DELETE",
     });
   }
+
+  // ── Docs: Articles ─────────────────────────────────────────
+
+  async listDocArticles(
+    workspaceId: string,
+    opts?: { language?: string; groupId?: string; skip?: number; take?: number }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.language) params.set("language", opts.language);
+    if (opts?.groupId) params.set("groupId", opts.groupId);
+    if (opts?.skip) params.set("skip", String(opts.skip));
+    if (opts?.take) params.set("take", String(opts.take));
+    const qs = params.toString();
+    return this.request<DocArticle[]>(
+      `/docs/articles/${workspaceId}${qs ? `?${qs}` : ""}`
+    );
+  }
+
+  async getDocArticle(workspaceId: string, articleId: string, language?: string) {
+    const params = new URLSearchParams();
+    if (language) params.set("language", language);
+    const qs = params.toString();
+    return this.request<DocArticle>(
+      `/docs/articles/${workspaceId}/${articleId}${qs ? `?${qs}` : ""}`
+    );
+  }
+
+  async createDocArticle(data: {
+    title: string;
+    content: string;
+    groupId: string;
+    summary?: string;
+    published?: boolean;
+    language?: string;
+  }) {
+    return this.request<DocArticle>("/docs/articles", {
+      method: "POST",
+      body: data,
+    });
+  }
+
+  async updateDocArticle(
+    articleId: string,
+    updates: {
+      title?: string;
+      content?: string;
+      summary?: string;
+      published?: boolean;
+      archived?: boolean;
+      showOnHomePage?: boolean;
+    }
+  ) {
+    return this.request<DocArticle>(`/docs/articles/${articleId}`, {
+      method: "PATCH",
+      body: updates,
+    });
+  }
+
+  async deleteDocArticle(articleId: string) {
+    return this.request<{ isDeleted: boolean }>(`/docs/articles/${articleId}`, {
+      method: "DELETE",
+    });
+  }
+
+  // ── Docs: Groups ───────────────────────────────────────────
+
+  async createDocGroup(name: string) {
+    return this.request<DocGroup>("/docs/groups", {
+      method: "POST",
+      body: { name },
+    });
+  }
+
+  async updateDocGroup(groupId: string, updates: { name?: string; order?: number }) {
+    return this.request<DocGroup>(`/docs/groups/${groupId}`, {
+      method: "PATCH",
+      body: updates,
+    });
+  }
+
+  async deleteDocGroup(groupId: string) {
+    return this.request<{ isDeleted: boolean }>(`/docs/groups/${groupId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async moveArticlesToGroup(articleIds: string[], groupId: string | null) {
+    return this.request<{ updatedCount: number }>("/docs/groups/move-articles", {
+      method: "POST",
+      body: { articleIds, groupId },
+    });
+  }
 }
 
 // ── Types ────────────────────────────────────────────────────
+
+export interface ThreadMessage {
+  id: string;
+  content?: string;
+  text?: string;
+  from?: string;
+  direction?: string;
+  createdAt?: string;
+  [key: string]: unknown;
+}
 
 export interface Thread {
   id: string;
@@ -130,6 +261,7 @@ export interface Thread {
     id: string;
     name?: string;
   };
+  conversation?: ThreadMessage[];
   attachments?: Array<{
     Name: string;
     Content: string;
@@ -158,5 +290,35 @@ export interface Changelog {
   content: string;
   date: string;
   published: boolean;
+  workspaceId: string;
+}
+
+export interface DocArticle {
+  id: string;
+  title: string;
+  summary: string;
+  content: unknown;
+  published: boolean;
+  archived: boolean;
+  urlName: string;
+  showOnHomePage: boolean;
+  icon: string;
+  order: number;
+  version: number;
+  workspaceId: string;
+  helpCenterGroupId: string | null;
+  imageUrl: string | null;
+  imageBlurhash: string | null;
+  date: string | null;
+  createdAt: string;
+  updatedAt: string;
+  isDeleted: boolean;
+}
+
+export interface DocGroup {
+  id: string;
+  name: string;
+  order: number;
+  version: number;
   workspaceId: string;
 }

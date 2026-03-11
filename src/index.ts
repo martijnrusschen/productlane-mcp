@@ -79,11 +79,30 @@ server.tool(
 );
 
 server.tool(
+  "get_thread_messages",
+  "Get the full conversation history (all messages/replies) for a thread.",
+  {
+    threadId: z.string().describe("The thread ID"),
+  },
+  async ({ threadId }) => {
+    const messages = await client.listThreadMessages(threadId);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(messages, null, 2),
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
   "reply_to_thread",
-  "Send a reply to a support thread. The reply is sent as an email to the customer.",
+  "Send a reply to a support thread. The reply is sent as an email to the customer. Content supports HTML — use <br> or <p> tags for line breaks.",
   {
     threadId: z.string().describe("The thread ID to reply to"),
-    content: z.string().describe("The reply content (plain text or HTML)"),
+    content: z.string().describe("The reply content (HTML). Use <br> for line breaks and <p> tags for paragraphs."),
   },
   async ({ threadId, content }) => {
     const result = await client.replyToThread(threadId, content);
@@ -100,22 +119,43 @@ server.tool(
 
 server.tool(
   "update_thread",
-  "Update a thread's state. Use PROCESSED to move out of the Open inbox after handling. Use NEW to reopen. COMPLETED does NOT reliably move to Done.",
+  "Update a thread. Can change state, title, assignee, pain level, project, tags, etc. State does not directly control inbox tab — tab placement depends on multiple factors.",
   {
     threadId: z.string().describe("The thread ID to update"),
     state: z
       .enum(["NEW", "PROCESSED", "COMPLETED", "SNOOZED"])
-      .describe(
-        "New state. Use PROCESSED to mark as handled (moves out of Open inbox)."
-      ),
+      .optional()
+      .describe("Processing state. Use PROCESSED to mark as handled."),
+    title: z.string().max(512).optional().describe("Thread title"),
+    painLevel: z
+      .enum(["UNKNOWN", "LOW", "MEDIUM", "HIGH"])
+      .optional()
+      .describe("Pain level"),
+    assigneeId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("Workspace member ID to assign, or null to unassign"),
+    projectId: z.string().optional().describe("Project ID to link to"),
+    tagIds: z
+      .array(z.string())
+      .optional()
+      .describe("Tag IDs to set on the thread"),
   },
-  async ({ threadId, state }) => {
-    const thread = await client.updateThread(threadId, { state });
+  async ({ threadId, state, title, painLevel, assigneeId, projectId, tagIds }) => {
+    const updates: Record<string, unknown> = {};
+    if (state !== undefined) updates.state = state;
+    if (title !== undefined) updates.title = title;
+    if (painLevel !== undefined) updates.painLevel = painLevel;
+    if (assigneeId !== undefined) updates.assigneeId = assigneeId;
+    if (projectId !== undefined) updates.projectId = projectId;
+    if (tagIds !== undefined) updates.tagIds = tagIds;
+    const thread = await client.updateThread(threadId, updates);
     return {
       content: [
         {
           type: "text" as const,
-          text: `Thread ${thread.id} updated to state: ${thread.state}`,
+          text: `Thread ${thread.id} updated. State: ${thread.state}`,
         },
       ],
     };
@@ -245,6 +285,247 @@ server.tool(
         {
           type: "text" as const,
           text: `Changelog ${changelogId} deleted.`,
+        },
+      ],
+    };
+  }
+);
+
+// ── Docs: Article Tools ───────────────────────────────────
+
+server.tool(
+  "list_doc_articles",
+  "List published doc articles for a workspace. Optionally filter by group.",
+  {
+    workspaceId: z.string().describe("The workspace ID"),
+    groupId: z.string().optional().describe("Filter by group ID"),
+    language: z.string().optional().describe("Language code"),
+    skip: z.number().optional().describe("Number of articles to skip"),
+    take: z
+      .number()
+      .max(100)
+      .optional()
+      .describe("Max articles to return (max 100)"),
+  },
+  async ({ workspaceId, groupId, language, skip, take }) => {
+    const articles = await client.listDocArticles(workspaceId, {
+      groupId,
+      language,
+      skip,
+      take,
+    });
+    const summary = articles.map((a) => ({
+      id: a.id,
+      title: a.title,
+      summary: a.summary,
+      published: a.published,
+      archived: a.archived,
+      groupId: a.helpCenterGroupId,
+      urlName: a.urlName,
+      updatedAt: a.updatedAt,
+    }));
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(summary, null, 2),
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "get_doc_article",
+  "Get a published doc article by ID, including its full content.",
+  {
+    workspaceId: z.string().describe("The workspace ID"),
+    articleId: z.string().describe("The article ID"),
+    language: z.string().optional().describe("Language code"),
+  },
+  async ({ workspaceId, articleId, language }) => {
+    const article = await client.getDocArticle(workspaceId, articleId, language);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(article, null, 2),
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "create_doc_article",
+  "Create a new docs article. Content supports markdown (headings, lists, etc.).",
+  {
+    title: z.string().min(1).describe("Article title"),
+    content: z.string().min(1).describe("Article content (Markdown)"),
+    groupId: z.string().min(1).describe("Group ID to place the article in"),
+    summary: z.string().optional().describe("Short summary of the article"),
+    published: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe("Whether to publish immediately (default false)"),
+    language: z.string().optional().describe("Language code"),
+  },
+  async ({ title, content, summary, published, groupId, language }) => {
+    const article = await client.createDocArticle({
+      title,
+      content,
+      groupId,
+      summary,
+      published,
+      language,
+    });
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Article created: ${article.id} — "${article.title}" (published: ${article.published})`,
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "update_doc_article",
+  "Update a docs article by ID. Can change title, content, summary, published/archived state.",
+  {
+    articleId: z.string().describe("The article ID to update"),
+    title: z.string().min(1).optional().describe("New title"),
+    content: z.string().min(1).optional().describe("New content (Markdown)"),
+    summary: z.string().optional().describe("New summary"),
+    published: z.boolean().optional().describe("Published state"),
+    archived: z.boolean().optional().describe("Archived state"),
+    showOnHomePage: z.boolean().optional().describe("Show on home page"),
+  },
+  async ({ articleId, title, content, summary, published, archived, showOnHomePage }) => {
+    const updates: Record<string, unknown> = {};
+    if (title !== undefined) updates.title = title;
+    if (content !== undefined) updates.content = content;
+    if (summary !== undefined) updates.summary = summary;
+    if (published !== undefined) updates.published = published;
+    if (archived !== undefined) updates.archived = archived;
+    if (showOnHomePage !== undefined) updates.showOnHomePage = showOnHomePage;
+    const article = await client.updateDocArticle(articleId, updates);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Article ${article.id} updated — "${article.title}"`,
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "delete_doc_article",
+  "Delete a docs article by ID.",
+  {
+    articleId: z.string().describe("The article ID to delete"),
+  },
+  async ({ articleId }) => {
+    await client.deleteDocArticle(articleId);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Article ${articleId} deleted.`,
+        },
+      ],
+    };
+  }
+);
+
+// ── Docs: Group Tools ─────────────────────────────────────
+
+server.tool(
+  "create_doc_group",
+  "Create a new docs group to organize articles.",
+  {
+    name: z.string().min(1).describe("Group name"),
+  },
+  async ({ name }) => {
+    const group = await client.createDocGroup(name);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Group created: ${group.id} — "${group.name}"`,
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "update_doc_group",
+  "Update a docs group name or order.",
+  {
+    groupId: z.string().describe("The group ID to update"),
+    name: z.string().min(1).optional().describe("New group name"),
+    order: z.number().optional().describe("New display order"),
+  },
+  async ({ groupId, name, order }) => {
+    const updates: Record<string, unknown> = {};
+    if (name !== undefined) updates.name = name;
+    if (order !== undefined) updates.order = order;
+    const group = await client.updateDocGroup(groupId, updates);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Group ${group.id} updated — "${group.name}"`,
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "delete_doc_group",
+  "Delete a docs group. Articles in the group will be ungrouped.",
+  {
+    groupId: z.string().describe("The group ID to delete"),
+  },
+  async ({ groupId }) => {
+    await client.deleteDocGroup(groupId);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Group ${groupId} deleted. Articles have been ungrouped.`,
+        },
+      ],
+    };
+  }
+);
+
+server.tool(
+  "move_articles_to_group",
+  "Move one or more articles to a group, or pass null groupId to ungroup them.",
+  {
+    articleIds: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe("Article IDs to move"),
+    groupId: z
+      .string()
+      .nullable()
+      .describe("Target group ID, or null to ungroup"),
+  },
+  async ({ articleIds, groupId }) => {
+    const result = await client.moveArticlesToGroup(articleIds, groupId);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: `Moved ${result.updatedCount} article(s) to ${groupId ?? "no group"}.`,
         },
       ],
     };
